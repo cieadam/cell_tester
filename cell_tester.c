@@ -22,6 +22,7 @@
 
 enum { PIN_PWM = 0, PIN_GATE_DIS = 1, PIN_SDA = 6, PIN_SCL = 7, PIN_A = 2, PIN_SW = 4, PIN_I_SENSE = 26, PIN_V_SENSE = 27 };
 enum { NO_CELL = 0, SETUP, DISCH_INFO, DISCH_TIME, FINISHED, ERR = -1 };
+enum { DISABLE = 0, ENABLE };
 
 /* Adapters that connect the LCD library to the Pico SDK.
  * The write gives up after 2 ms so a missing display cannot hang the board. */
@@ -35,7 +36,6 @@ static encoder_t enc;
 /* Timer callback, every 1 ms. The switch is inverted because it pulls
  * the pin low when pressed. Returning true keeps the timer running. */
 static bool poll_encoder(repeating_timer_t *t) {
-    (void)t;    // __unused argument
     encoder_update(&enc, !gpio_get(PIN_SW),
                    to_ms_since_boot(get_absolute_time()));
     return true;
@@ -72,7 +72,6 @@ void read_adc();
 void check_safety();
 void count_energy();
 void handle_ui();
-void update_lcd();
 void enable_disable_charge(bool enable);
 
 /* Set up the hardware, then loop: read the knob and redraw on change. */
@@ -165,7 +164,8 @@ int main(void) {
                 }
                 
                 
-                update_lcd();
+                // update_lcd();
+                redraw = true;
             }
         }
         
@@ -176,37 +176,49 @@ int main(void) {
 
 void enable_disable_charge(bool enable)
 {
-    gpio_put(PIN_GATE_DIS, enable);
+    gpio_put(PIN_GATE_DIS, !enable);
+}
+
+static char *format_hms(char *buf, uint64_t us) {
+    uint32_t total_s = (uint32_t)(us / 1000000u);   /* whole seconds, dropping the fraction */
+    uint32_t h = (total_s / 3600u) % 100u;
+    uint32_t m = (total_s / 60u) % 60u;
+    uint32_t s = total_s % 60u;
+    snprintf(buf, 9, "%02u:%02u:%02u", (unsigned)h, (unsigned)m, (unsigned)s);
+    return buf;
 }
 
 void handle_ui()
 {
     
+    char time[16];
+    uint64_t delta_us = time_us_64() - d_timer;
     
     if (state == NO_CELL)
     {
-        redraw = false;
         if ( ( measured_v >= 2.5 ) && ( measured_v <= 4.25 ) ) { state = SETUP; redraw = true; }
         else if ( ( ( measured_v > 0.5 ) && ( measured_v <= 2.45 ) ) || measured_v > 4.3 ) { state = ERR; redraw = true; }
         if ( measured_i >= 100 ) { state = ERR; redraw = true; }
 
-        if (redraw) {
-            update_lcd();
-            redraw = false;
+        if (redraw) 
+        {
+            lcd_printf_line(&lcd, 0, "CONNECT THE CELL");
         }
     }
     else if (state == SETUP)
     {
         // target_i = 500;
         int d = encoder_get_delta(&enc);
-        if (d) {
+        if (d) 
+        {
             target_i += d * 50;
             if (target_i < 100) target_i = 100;
             if (target_i > 1000) target_i = 1000;
             redraw = true;
         }
 
-        switch (encoder_get_button(&enc)) {
+        switch (encoder_get_button(&enc)) 
+        {
         case ENC_BTN_SHORT:
             target_i = 500;
             redraw = true;
@@ -214,6 +226,7 @@ void handle_ui()
         case ENC_BTN_LONG:
             d_timer = time_us_64();
             state = DISCH_INFO;
+            enable_disable_charge(ENABLE);
             redraw = true;
             break;
         case ENC_BTN_NONE:
@@ -221,12 +234,18 @@ void handle_ui()
             break;
         }
 
+        if ( redraw == true )
+        {
+            lcd_printf_line(&lcd, 0, "Set current");
+            lcd_printf_line(&lcd, 1, "%d mA", target_i);
+        }
         
     }
     else if (state == DISCH_INFO)
     {
 
-        switch (encoder_get_button(&enc)) {
+        switch (encoder_get_button(&enc)) 
+        {
         case ENC_BTN_SHORT:
             state = DISCH_TIME;
             redraw = true;
@@ -240,15 +259,17 @@ void handle_ui()
             break;
         }
 
-        if (redraw) {
-            update_lcd();
-            redraw = false;
+        if (redraw) 
+        {
+            lcd_printf_line(&lcd, 0, "%.2fV %dmA %d", (float)measured_v, measured_i , 25);
+            lcd_printf_line(&lcd, 1, "%4dmAh", (int32_t)energy);
         }
     }
     else if (state == DISCH_TIME)
     {
 
-        switch (encoder_get_button(&enc)) {
+        switch (encoder_get_button(&enc)) 
+        {
         case ENC_BTN_SHORT:
             state = DISCH_INFO;
             redraw = true;
@@ -262,82 +283,38 @@ void handle_ui()
             break;
         }
 
-        if (redraw) {
-            update_lcd();
-            redraw = false;
+        if (redraw) 
+        {
+            lcd_printf_line(&lcd, 0, "DISCHARGE TIME:");
+            lcd_printf_line(&lcd, 1, "%s", format_hms(time, delta_us));
         }
     }
     else if (state == FINISHED)
     {
-        pwm_set_gpio_level(PIN_PWM, 0);
+        enable_disable_charge(DISABLE);
+        pwm_set_gpio_level(PIN_PWM, 0); // temporary until gate_dis connected
         if (encoder_get_button(&enc) == ENC_BTN_LONG) { state = NO_CELL; redraw = true; }
 
-        if (redraw) {
-            update_lcd();
-            redraw = false;
+        if (redraw)
+        {
+            lcd_printf_line(&lcd, 0, "    FINISHED    ");
+            lcd_printf_line(&lcd, 1, "%4dmAh %.2fV", (int)energy, measured_v);
         }
     }
-    
-}
-
-char *format_hms(char *buf, uint64_t us) {
-    uint32_t total_s = (uint32_t)(us / 1000000u);   /* whole seconds, dropping the fraction */
-    uint32_t h = (total_s / 3600u) % 100u;
-    uint32_t m = (total_s / 60u) % 60u;
-    uint32_t s = total_s % 60u;
-    snprintf(buf, 9, "%02u:%02u:%02u", (unsigned)h, (unsigned)m, (unsigned)s);
-    return buf;
-}
-
-void update_lcd()
-{
-    char time[16];
-    uint64_t delta_us = time_us_64() - d_timer;
-
-    switch (state) {
-        case NO_CELL:
-            lcd_printf_line(&lcd, 0, "CONNECT THE CELL");
-            break;
-
-
-
-        case SETUP:
-            lcd_printf_line(&lcd, 0, "Set current");
-            lcd_printf_line(&lcd, 1, "%d mA", target_i);
-            break;
-        
-
-
-        case DISCH_INFO:
-            // change set values to actual real values
-            lcd_printf_line(&lcd, 0, "%.2fV %dmA %d", (float)measured_v, measured_i , 25);
-            lcd_printf_line(&lcd, 1, "%4dmAh", (int32_t)energy);
-            break;
-
-
-
-        case DISCH_TIME:
-            
-
-            lcd_printf_line(&lcd, 0, "DISCHARGE TIME:");
-            lcd_printf_line(&lcd, 1, "%s", format_hms(time, delta_us));
-            break;
-
-
-
-        case FINISHED:
-            lcd_printf_line(&lcd, 0, "FINISHED");
-            lcd_printf_line(&lcd, 1, "%4dmAh %.2fV", (int)energy, measured_v);
-            break;
-
-
-            
-        default:
+    else
+    {
+        state = ERR;
+        enable_disable_charge(DISABLE);
+        pwm_set_gpio_level(PIN_PWM, 0); // temporary until gate_dis connected
+        if (redraw)
+        {
             lcd_printf_line(&lcd, 0, "     ERROR!     ");
             lcd_printf_line(&lcd, 1, "REMOVE THE LOAD!");
-            break;
-    
+        }
     }
+
+    redraw = false;
+    
 }
 
 
@@ -347,7 +324,7 @@ void read_adc()
 
     // make sure the adc0 is first 
     adc_select_input(0);
-    adc_set_round_robin(0b0011);
+    adc_set_round_robin(0x3);
     dma_channel_configure(dma_ch, &c, buf, &adc_hw->fifo, ADC_CH * N_SAMPLES, true);
     
     
@@ -359,7 +336,8 @@ void read_adc()
     adc_run(false);
     adc_fifo_drain();
 
-    // calculate raw avg values
+
+
     for (int ch = 0; ch < ADC_CH; ch++)
     {
         uint32_t sum = 0;
@@ -392,9 +370,9 @@ void trim_current(int32_t target, int32_t measured)
 
 void check_safety()
 {
-    // before discharging check voltage
     // while disch:
     // if voltage/current/temp not in acceptable range for 2s -> disable discharge
+    // overheat control can be added
     if (( measured_i > 1100 ) || ( measured_v > 4.25f ) || ( measured_v < 2.4f ))
     {
         err_flag++;
@@ -414,4 +392,6 @@ void count_energy()
 {
     // energy in mAh dt is 500ms so 1/7200 of an hour
     energy += ( (float)measured_i / 7200.0 );
+
+    // energy in mWh can be added
 }

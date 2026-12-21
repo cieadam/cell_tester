@@ -50,7 +50,7 @@ static int32_t measured_i = 0;
 static float measured_v = 0;
 static float energy = 0.0;
 
-static int32_t trim = 500;
+static int32_t trim = 0;
 
 #define ADC_CH 2
 #define N_SAMPLES 300
@@ -70,7 +70,7 @@ uint64_t d_timer = 0;
 void trim_current(int32_t target, int32_t measured);
 void read_adc();
 void check_safety();
-void count_energy();
+void count_energy(float dt);
 void handle_ui();
 void enable_disable_charge(bool enable);
 
@@ -91,7 +91,7 @@ int main(void) {
     uint slice_num = pwm_gpio_to_slice_num(PIN_PWM);
     // wrap = sys_clk / pwm_frequency
     pwm_set_wrap(slice_num, 4095);             // 150 MHz / 4096 = 36.6 kHz
-    pwm_set_gpio_level(PIN_PWM, 1);        // start with zero current
+    pwm_set_gpio_level(PIN_PWM,0);        // start with zero current
     pwm_set_enabled(slice_num, true);
 
 
@@ -112,8 +112,9 @@ int main(void) {
 
     // gate disabe setup external pull-up
     gpio_init(PIN_GATE_DIS);
+    gpio_put(PIN_GATE_DIS, 1);
     gpio_set_dir(PIN_GATE_DIS, GPIO_OUT);
-    gpio_put(PIN_GATE_DIS, 0);
+    
 
     // encoder setup
     gpio_init(PIN_SW);
@@ -146,7 +147,7 @@ int main(void) {
             next_sample = delayed_by_ms(next_sample, 100);
 
             uint64_t now = time_us_64();
-            float dt = (now - last_us) * 1000000.0f;
+            float dt = (now - last_us) * 1e-6f;
             last_us = now;
 
 
@@ -160,7 +161,7 @@ int main(void) {
                 {
                     check_safety();
                     trim_current(target_i, measured_i);
-                    count_energy();
+                    count_energy(dt);
                 }
                 
                 
@@ -200,13 +201,26 @@ void handle_ui()
         else if ( ( ( measured_v > 0.5 ) && ( measured_v <= 2.45 ) ) || measured_v > 4.3 ) { state = ERR; redraw = true; }
         if ( measured_i >= 100 ) { state = ERR; redraw = true; }
 
+        switch (encoder_get_button(&enc)) 
+        {
+        case ENC_BTN_SHORT:
+        case ENC_BTN_LONG:
+        case ENC_BTN_NONE:
+        default:
+            break;
+        }
+
         if (redraw) 
         {
             lcd_printf_line(&lcd, 0, "CONNECT THE CELL");
+            lcd_printf_line(&lcd, 1, "                ");
         }
     }
     else if (state == SETUP)
     {
+        energy = 0;
+        trim = 0;
+        err_flag = 0;
         // target_i = 500;
         int d = encoder_get_delta(&enc);
         if (d) 
@@ -243,6 +257,17 @@ void handle_ui()
     }
     else if (state == DISCH_INFO)
     {
+        static int cutoff_tick = 0;
+        // for now the voltage cutoff is 3v
+        // delay is longer than safety check so it doesnt fire in case of fault
+        if ( measured_v <= 3.0 )
+        {
+            cutoff_tick++;
+            if ( cutoff_tick >= 50 ) state = FINISHED;
+            redraw = true;
+        }
+        else cutoff_tick = 0;
+
 
         switch (encoder_get_button(&enc)) 
         {
@@ -261,7 +286,8 @@ void handle_ui()
 
         if (redraw) 
         {
-            lcd_printf_line(&lcd, 0, "%.2fV %dmA %d", (float)measured_v, measured_i , 25);
+            // for now the temp is hardcoded; to be added later
+            lcd_printf_line(&lcd, 0, "%.2fV %dmA %d", measured_v, measured_i , 25);
             lcd_printf_line(&lcd, 1, "%4dmAh", (int32_t)energy);
         }
     }
@@ -293,7 +319,19 @@ void handle_ui()
     {
         enable_disable_charge(DISABLE);
         pwm_set_gpio_level(PIN_PWM, 0); // temporary until gate_dis connected
-        if (encoder_get_button(&enc) == ENC_BTN_LONG) { state = NO_CELL; redraw = true; }
+
+        switch (encoder_get_button(&enc)) 
+        {
+        case ENC_BTN_SHORT:
+            break;
+        case ENC_BTN_LONG:
+            state = NO_CELL;
+            redraw = true;
+            break;
+        case ENC_BTN_NONE:
+        default:
+            break;
+        }
 
         if (redraw)
         {
@@ -303,6 +341,7 @@ void handle_ui()
     }
     else
     {
+        // this is dead end by design
         state = ERR;
         enable_disable_charge(DISABLE);
         pwm_set_gpio_level(PIN_PWM, 0); // temporary until gate_dis connected
@@ -382,16 +421,16 @@ void check_safety()
     if ( err_flag >= ERR_TRESHOLD) 
     {
         pwm_set_gpio_level(PIN_PWM, 0);
-        enable_disable_charge(1);
+        enable_disable_charge(DISABLE);
         state = ERR;
         redraw = true;
     }
 }
 
-void count_energy()
+void count_energy(float dt)
 {
     // energy in mAh dt is 500ms so 1/7200 of an hour
-    energy += ( (float)measured_i / 7200.0 );
+    energy += ( (float)measured_i * dt );
 
     // energy in mWh can be added
 }

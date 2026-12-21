@@ -1,0 +1,42 @@
+; Quadrature counter. X = position in quarter steps, Y = previous pin state.
+; IN pin base = encoder A, base+1 = encoder B.
+; The first 16 instructions are a jump table, so the program must load at 0.
+.program quadrature
+.origin 0
+
+; table address = (previous B,A << 2) | (new B,A)
+    jmp update      ; 00 -> 00  no change
+    jmp increment   ; 00 -> 01
+    jmp decrement   ; 00 -> 10
+    jmp update      ; 00 -> 11  impossible jump, ignore
+    jmp decrement   ; 01 -> 00
+    jmp update      ; 01 -> 01
+    jmp update      ; 01 -> 10
+    jmp increment   ; 01 -> 11
+    jmp increment   ; 10 -> 00
+    jmp update      ; 10 -> 01
+    jmp update      ; 10 -> 10
+    jmp decrement   ; 10 -> 11
+    jmp update      ; 11 -> 00
+    jmp decrement   ; 11 -> 01
+    jmp increment   ; 11 -> 10
+    jmp update      ; 11 -> 11
+
+decrement:
+    jmp x--, update     ; X = X - 1 (both outcomes continue at "update")
+
+public update:
+    mov isr, x          ; report the position to the CPU
+    push noblock        ; never stall: drop the value if the FIFO is full
+    mov isr, null       ; clear ISR before building the table address
+    in y, 2             ; previous state goes in first (ends up in bits 3..2)
+    in pins, 2          ; new state goes in bits 1..0
+    mov y, isr          ; remember it (only the low 2 bits are used next time)
+    mov pc, isr         ; jump into the table
+
+increment:              ; PIO cannot add, so use X + 1 = ~(~X - 1)
+    mov x, ~x
+    jmp x--, inverted
+inverted:
+    mov x, ~x
+    jmp update

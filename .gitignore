@@ -1,0 +1,121 @@
+# ---------- Build output ----------
+build/
+build-*/
+cmake-build-*/
+out/
+Debug/
+Release/
+
+# CMake generated files (if you ever build in the source folder)
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+Makefile
+compile_commands.json
+_deps/
+
+# ---------- Firmware images and objects ----------
+*.uf2
+*.elf
+*.bin
+*.hex
+*.map
+*.dis
+*.o
+*.obj
+*.a
+*.d
+*.lst
+# generated from .pio files by pico_generate_pio_header
+*.pio.h
+
+# ---------- Pico SDK and toolchains (keep these outside the repo) ----------
+pico-sdk/
+pico-extras/
+pico_sdk_import.cmake
+pico_extras_import.cmake
+picotool/
+
+# ---------- ESP-IDF / PlatformIO / Arduino ----------
+sdkconfig
+sdkconfig.old
+managed_components/
+dependencies.lock
+.pio/
+.pioenvs/
+.piolibdeps/
+.platformio/
+*.ino.elf
+*.ino.bin
+
+# ---------- Test binaries ----------
+/t
+test/t
+a.out
+*.exe
+*.out
+*.gcda
+*.gcno
+*.gcov
+
+# ---------- Editors and IDEs ----------
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+.idea/
+*.code-workspace
+*.swp
+*.swo
+*~
+.cache/
+.clangd/
+.ccls-cache/
+*.sublime-workspace
+.vs/
+
+# ---------- Debug and logs ----------
+*.log
+*.vcd
+*.sal
+core
+core.*
+gdb.txt
+.gdb_history
+
+# ---------- Python helpers ----------
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# ---------- OS junk ----------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------- KiCad (schematics and PCB) ----------
+# Keep .kicad_pro, .kicad_sch, .kicad_pcb and project libraries.
+*-backups/
+_autosave-*
+*.kicad_prl
+*-cache.lib
+*-cache.kicad_sym
+fp-info-cache
+*.bak
+*.kicad_sch-bak
+*.kicad_pcb-bak
+*-rescue.lib
+*-rescue.dcm
+*.net
+# Gerber and drill output is regenerated; remove these lines to keep releases
+gerbers/
+fabrication/
+
+# ---------- Secrets and local config ----------
+.env
+secrets.*
+*.local
